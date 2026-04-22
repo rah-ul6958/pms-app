@@ -7,6 +7,7 @@ const api = axios.create({
     headers: {
         'Content-Type': 'application/json',
     },
+    timeout: 30000, // 30 second timeout
 });
 
 // Add token to requests
@@ -16,29 +17,72 @@ api.interceptors.request.use(
         if (token) {
             config.headers.Authorization = `Bearer ${token}`;
         }
+        console.debug(`🔄 API Request: ${config.method?.toUpperCase()} ${config.url}`);
         return config;
     },
-    (error) => Promise.reject(error)
+    (error) => {
+        console.error("❌ Request error:", error.message);
+        return Promise.reject(error);
+    }
 );
 
 // Handle response errors
 api.interceptors.response.use(
-    (response) => response,
+    (response) => {
+        console.debug(`✅ API Response: ${response.status} ${response.config.url}`);
+        return response;
+    },
     (error) => {
-        if (error.response?.status === 401) {
-            // Token expired or invalid
+        const status = error.response?.status;
+        const errorData = error.response?.data;
+        const url = error.response?.config?.url || error.config?.url;
+
+        console.error(`❌ API Error: ${status} ${url}`, {
+            error: errorData?.error || error.message,
+            details: errorData,
+        });
+
+        // Handle 401 (Unauthorized)
+        if (status === 401) {
+            console.warn("⚠️ Unauthorized (401) - Clearing authentication");
             localStorage.removeItem('authToken');
+            localStorage.removeItem('tokenExpiry');
             sessionStorage.removeItem('pms_session');
-            window.location.href = '/';
+            
+            // Only redirect if we're not on the login page
+            if (!window.location.pathname.includes('/login')) {
+                window.location.href = '/';
+            }
         }
+
+        // Handle 403 (Forbidden)
+        if (status === 403) {
+            console.warn("⚠️ Forbidden (403) - Access denied");
+        }
+
+        // Handle 500 (Server Error)
+        if (status === 500) {
+            console.error("❌ Server Error (500)");
+        }
+
         return Promise.reject(error);
     }
 );
 
 // Auth APIs
 export const authAPI = {
-    login: (email, password) => api.post('/auth/login', { email, password }),
-    signup: (email, password, name) => api.post('/auth/signup', { email, password, name }),
+    login: (email, password) => {
+        if (!email || !password) {
+            return Promise.reject(new Error("Email and password are required"));
+        }
+        return api.post('/auth/login', { email, password });
+    },
+    signup: (email, password, name) => {
+        if (!email || !password || !name) {
+            return Promise.reject(new Error("Email, password, and name are required"));
+        }
+        return api.post('/auth/signup', { email, password, name });
+    },
     verify: () => api.get('/auth/verify'),
     logout: () => api.post('/auth/logout'),
 };

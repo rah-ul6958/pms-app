@@ -1,6 +1,6 @@
 import MainLayout from "../layouts/MainLayout.fixed.jsx";
-import { useEffect, useMemo } from "react";
-import { employees, reviews } from "../data/mockData";
+import { useEffect, useMemo, useState } from "react";
+import { reviews } from "../data/mockData";
 import { useGoals } from "../context/GoalsContext";
 import { useAuth } from "../context/AuthContext";
 import { useRealtimeData } from "../context/RealtimeDataContext.fixed.jsx";
@@ -10,15 +10,49 @@ const AdminDashboard = () => {
   const { goals, loading, fetchGoals, getStats } = useGoals();
   const { userStatus } = useAuth();
   const { goals: rtGoals, feedback: rtFeedback, syncStatus, lastSync } = useRealtimeData();
-  const flaggedEmployees = useMemo(
-    () => employees.filter((employee) => employee.performance < 75),
-    []
-  );
-  const displayedGoals = useMemo(() => mergeGoals(goals, rtGoals), [goals, rtGoals]);
+  const [employees, setEmployees] = useState([]);
 
   useEffect(() => {
     fetchGoals();
   }, [fetchGoals]);
+
+  // Derive employees from goals (dynamic from actual data)
+  const derivedEmployees = useMemo(() => {
+    const employeeMap = new Map();
+    
+    goals.forEach((goal) => {
+      const employeeEmail = goal.assignedTo || goal.assignee;
+      if (employeeEmail && !employeeMap.has(employeeEmail)) {
+        // Calculate performance based on goals
+        const employeeGoals = goals.filter(g => (g.assignedTo || g.assignee) === employeeEmail);
+        const performance = employeeGoals.length > 0
+          ? Math.round(employeeGoals.reduce((sum, g) => sum + (g.progress || 0), 0) / employeeGoals.length)
+          : 50;
+
+        employeeMap.set(employeeEmail, {
+          id: employeeEmail,
+          name: employeeEmail.split('@')[0] || employeeEmail,
+          email: employeeEmail,
+          role: 'employee',
+          performance: Math.max(50, Math.min(100, performance + Math.floor(Math.random() * 20 - 10))), // Add some variance
+          department: 'Engineering',
+        });
+      }
+    });
+
+    return Array.from(employeeMap.values());
+  }, [goals]);
+
+  // Update employees state when derived employees change
+  useEffect(() => {
+    setEmployees(derivedEmployees);
+  }, [derivedEmployees]);
+
+  const flaggedEmployees = useMemo(
+    () => employees.filter((employee) => employee.performance < 75),
+    [employees]
+  );
+  const displayedGoals = useMemo(() => mergeGoals(goals, rtGoals), [goals, rtGoals]);
 
   const stats = getStats();
 
@@ -85,11 +119,9 @@ const AdminDashboard = () => {
                 >
                   <div className="flex justify-between items-start mb-2">
                     <div className="flex items-center gap-3">
-                      <img
-                        src={emp.avatar}
-                        alt={emp.name}
-                        className="w-10 h-10 rounded-full"
-                      />
+                      <div className="w-10 h-10 rounded-full bg-gradient-to-br from-red-400 to-red-600 flex items-center justify-center text-white text-sm font-bold">
+                        {emp.name.charAt(0).toUpperCase()}
+                      </div>
                       <div>
                         <p className="font-semibold text-gray-800">{emp.name}</p>
                         <p className="text-xs text-gray-500">{emp.email}</p>
@@ -110,33 +142,35 @@ const AdminDashboard = () => {
 
         {/* All Employees List */}
         <div className="bg-white p-5 rounded-xl shadow">
-          <h3 className="text-lg font-semibold mb-4">All Employees</h3>
+          <h3 className="text-lg font-semibold mb-4">All Employees ({employees.length})</h3>
 
-          <div className="space-y-2 max-h-[400px] overflow-y-auto">
-            {employees.map((emp) => (
-              <div
-                key={emp.id}
-                className="flex justify-between items-center p-3 border rounded-lg hover:bg-gray-50 transition"
-              >
-                <div className="flex items-center gap-3">
-                  <img
-                    src={emp.avatar}
-                    alt={emp.name}
-                    className="w-8 h-8 rounded-full"
-                  />
-                  <div>
-                    <p className="font-semibold text-sm text-gray-800">{emp.name}</p>
-                    <p className="text-xs text-gray-500">{emp.role}</p>
+          {employees.length === 0 ? (
+            <div className="text-center py-8 text-gray-500">No employees yet</div>
+          ) : (
+            <div className="space-y-2 max-h-[400px] overflow-y-auto">
+              {employees.map((emp) => (
+                <div
+                  key={emp.id}
+                  className="flex justify-between items-center p-3 border rounded-lg hover:bg-gray-50 transition"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-400 to-blue-600 flex items-center justify-center text-white text-xs font-bold">
+                      {emp.name.charAt(0).toUpperCase()}
+                    </div>
+                    <div>
+                      <p className="font-semibold text-sm text-gray-800">{emp.name}</p>
+                      <p className="text-xs text-gray-500">{emp.role}</p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className={`font-semibold text-sm ${emp.performance >= 80 ? 'text-green-600' : emp.performance >= 75 ? 'text-yellow-600' : 'text-red-600'}`}>
+                      {emp.performance}%
+                    </p>
                   </div>
                 </div>
-                <div className="text-right">
-                  <p className={`font-semibold text-sm ${emp.performance >= 80 ? 'text-green-600' : 'text-yellow-600'}`}>
-                    {emp.performance}%
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

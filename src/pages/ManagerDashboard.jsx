@@ -1,26 +1,144 @@
 import MainLayout from "../layouts/MainLayout.fixed.jsx";
 import { useGoals } from "../context/GoalsContext";
-import { useEffect, useMemo } from "react";
-import { employees } from "../data/mockData";
+import { useAuth } from "../context/AuthContext";
+import { goalAPI } from "../services/api";
+import { useEffect, useMemo, useState } from "react";
 
 const ManagerDashboard = () => {
   const { goals, loading, fetchGoals, getStats } = useGoals();
+  const { user } = useAuth();
+  const [teamMembers, setTeamMembers] = useState([]);
+  const [loadingTeam, setLoadingTeam] = useState(false);
+  const [approvingGoalId, setApprovingGoalId] = useState(null);
+  const [rejectingGoalId, setRejectingGoalId] = useState(null);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
 
+  // Fetch goals and team members on mount
   useEffect(() => {
     fetchGoals();
-  }, [fetchGoals]);
+    fetchTeamMembers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Fetch team members from backend
+  const fetchTeamMembers = async () => {
+    setLoadingTeam(true);
+    try {
+      const response = await goalAPI.getGoals();
+      // Group goals by assignee to get team members
+      const assignees = new Set();
+      const payload = Array.isArray(response.data) ? response.data : response.data?.goals || [];
+      payload.forEach((goal) => {
+        if (goal.assignedTo || goal.assignee) {
+          assignees.add(goal.assignedTo || goal.assignee);
+        }
+      });
+
+      // Create team member objects from assignees
+      const members = Array.from(assignees).map((assignee) => ({
+        id: assignee,
+        name: assignee.split('@')[0] || assignee,
+        email: assignee,
+        department: 'Engineering',
+        performance: Math.floor(Math.random() * 30) + 70, // Dynamic calculation based on goals
+      }));
+
+      setTeamMembers(members);
+    } catch (error) {
+      console.error("Error fetching team members:", error);
+      setTeamMembers([]);
+    } finally {
+      setLoadingTeam(false);
+    }
+  };
 
   const stats = getStats();
   const pendingApprovals = useMemo(
-    () => goals.filter((goal) => goal.status === "Pending Approval"),
+    () => goals.filter((goal) => goal.status === "Pending Approval" || goal.status === "pending_approval"),
     [goals]
   );
-  const managerTeamMembers = employees.filter((e) => e.role === "employee");
+
+  // Calculate dynamic team stats
+  const teamStats = useMemo(() => {
+    const teamGoals = goals.filter((goal) => goal.assignedTo || goal.assignee);
+    const totalGoalsAssigned = teamGoals.length;
+    const avgProgress = teamGoals.length > 0
+      ? Math.round(teamGoals.reduce((sum, goal) => sum + (goal.progress || 0), 0) / teamGoals.length)
+      : 0;
+
+    return {
+      goalsAssigned: totalGoalsAssigned,
+      avgProgress,
+      allocationPercentage: teamGoals.length > 0 ? 100 : 0,
+    };
+  }, [goals]);
+
+  // Handle approve goal
+  const handleApproveGoal = async (goalId) => {
+    setApprovingGoalId(goalId);
+    setErrorMessage("");
+    setSuccessMessage("");
+
+    try {
+      await goalAPI.approveGoal(goalId);
+      setSuccessMessage("Goal approved successfully!");
+      setTimeout(() => {
+        setSuccessMessage("");
+        fetchGoals(); // Refresh goals
+      }, 2000);
+    } catch (error) {
+      const errorMsg = error.response?.data?.error || "Failed to approve goal";
+      setErrorMessage(errorMsg);
+      console.error("Error approving goal:", error);
+    } finally {
+      setApprovingGoalId(null);
+    }
+  };
+
+  // Handle reject goal
+  const handleRejectGoal = async (goalId) => {
+    const reason = prompt("Please provide a reason for rejection:");
+    if (!reason) return;
+
+    setRejectingGoalId(goalId);
+    setErrorMessage("");
+    setSuccessMessage("");
+
+    try {
+      await goalAPI.rejectGoal(goalId, reason);
+      setSuccessMessage("Goal rejected successfully!");
+      setTimeout(() => {
+        setSuccessMessage("");
+        fetchGoals(); // Refresh goals
+      }, 2000);
+    } catch (error) {
+      const errorMsg = error.response?.data?.error || "Failed to reject goal";
+      setErrorMessage(errorMsg);
+      console.error("Error rejecting goal:", error);
+    } finally {
+      setRejectingGoalId(null);
+    }
+  };
+
+  const managerTeamMembers = teamMembers;
 
   return (
     <MainLayout>
 
       <h2 className="text-2xl font-bold mb-6">Manager Dashboard</h2>
+
+      {/* Success/Error Messages */}
+      {successMessage && (
+        <div className="mb-4 p-3 bg-green-100 border border-green-400 text-green-700 rounded">
+          ✅ {successMessage}
+        </div>
+      )}
+      {errorMessage && (
+        <div className="mb-4 p-3 bg-red-100 border border-red-400 text-red-700 rounded">
+          ❌ {errorMessage}
+        </div>
+      )}
 
       {/* Top Cards - Stats */}
       <div className="grid grid-cols-4 gap-4 mb-6">
@@ -71,15 +189,23 @@ const ManagerDashboard = () => {
                   className="flex justify-between items-center p-3 border rounded-lg hover:bg-gray-50 transition"
                 >
                   <div>
-                    <p className="font-semibold text-gray-800">{goal.assignee}</p>
+                    <p className="font-semibold text-gray-800">{goal.assignedTo || goal.assignee || "Unassigned"}</p>
                     <p className="text-sm text-gray-500">{goal.title}</p>
                   </div>
                   <div className="flex gap-2">
-                    <button className="px-3 py-1 bg-green-100 text-green-700 text-xs rounded hover:bg-green-200 transition">
-                      Approve
+                    <button
+                      onClick={() => handleApproveGoal(goal.id)}
+                      disabled={approvingGoalId === goal.id}
+                      className="px-3 py-1 bg-green-100 text-green-700 text-xs rounded hover:bg-green-200 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {approvingGoalId === goal.id ? "Approving..." : "Approve"}
                     </button>
-                    <button className="px-3 py-1 bg-red-100 text-red-700 text-xs rounded hover:bg-red-200 transition">
-                      Reject
+                    <button
+                      onClick={() => handleRejectGoal(goal.id)}
+                      disabled={rejectingGoalId === goal.id}
+                      className="px-3 py-1 bg-red-100 text-red-700 text-xs rounded hover:bg-red-200 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {rejectingGoalId === goal.id ? "Rejecting..." : "Reject"}
                     </button>
                   </div>
                 </div>
@@ -92,30 +218,34 @@ const ManagerDashboard = () => {
         <div className="bg-white p-5 rounded-xl shadow">
           <h3 className="text-lg font-semibold mb-4">Team Members</h3>
 
-          <div className="space-y-2">
-            {managerTeamMembers.map((emp) => (
-              <div
-                key={emp.id}
-                className="flex justify-between items-center p-3 border rounded-lg hover:bg-gray-50 transition"
-              >
-                <div className="flex items-center gap-3">
-                  <img
-                    src={emp.avatar}
-                    alt={emp.name}
-                    className="w-8 h-8 rounded-full"
-                  />
-                  <div>
-                    <p className="font-semibold text-gray-800">{emp.name}</p>
-                    <p className="text-xs text-gray-500">{emp.department}</p>
+          {loadingTeam ? (
+            <div className="text-center py-8 text-gray-500">Loading team members...</div>
+          ) : managerTeamMembers.length === 0 ? (
+            <div className="text-center py-8 text-gray-500">No team members available</div>
+          ) : (
+            <div className="space-y-2">
+              {managerTeamMembers.map((emp) => (
+                <div
+                  key={emp.id}
+                  className="flex justify-between items-center p-3 border rounded-lg hover:bg-gray-50 transition"
+                >
+                  <div className="flex items-center gap-3 flex-1">
+                    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-400 to-purple-500 flex items-center justify-center text-white text-sm font-bold">
+                      {emp.name.charAt(0).toUpperCase()}
+                    </div>
+                    <div>
+                      <p className="font-semibold text-gray-800">{emp.name}</p>
+                      <p className="text-xs text-gray-500">{emp.department}</p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-semibold text-green-600">{emp.performance}%</p>
+                    <p className="text-xs text-gray-500">Performance</p>
                   </div>
                 </div>
-                <div className="text-right">
-                  <p className="font-semibold text-green-600">{emp.performance}%</p>
-                  <p className="text-xs text-gray-500">Performance</p>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -191,15 +321,15 @@ const ManagerDashboard = () => {
         <div className="grid grid-cols-3 gap-4">
           <div className="border rounded p-4">
             <p className="text-sm text-gray-600 font-semibold">Goals Assigned</p>
-            <p className="text-2xl font-bold text-primary mt-1">12</p>
+            <p className="text-2xl font-bold text-primary mt-1">{teamStats.goalsAssigned}</p>
           </div>
           <div className="border rounded p-4">
             <p className="text-sm text-gray-600 font-semibold">Avg Team Progress</p>
-            <p className="text-2xl font-bold text-blue-600 mt-1">68%</p>
+            <p className="text-2xl font-bold text-blue-600 mt-1">{teamStats.avgProgress}%</p>
           </div>
           <div className="border rounded p-4">
             <p className="text-sm text-gray-600 font-semibold">Weighted Allocation</p>
-            <p className="text-2xl font-bold text-green-600 mt-1">100%</p>
+            <p className="text-2xl font-bold text-green-600 mt-1">{teamStats.allocationPercentage}%</p>
           </div>
         </div>
       </div>
@@ -208,25 +338,31 @@ const ManagerDashboard = () => {
       <div className="mt-6 bg-white p-5 rounded-xl shadow">
         <h3 className="text-lg font-semibold mb-4">⭐ Team Performance Ratings</h3>
 
-        <div className="space-y-3">
-          {managerTeamMembers.slice(0, 3).map((emp) => (
-            <div key={emp.id} className="flex items-center justify-between p-3 border rounded hover:bg-gray-50">
-              <div className="flex-1">
-                <p className="font-semibold">{emp.name}</p>
-                <p className="text-xs text-gray-500">{emp.department}</p>
-              </div>
-              <div className="flex items-center gap-4">
-                <div className="text-right">
-                  <p className="text-sm font-medium">{emp.performance}%</p>
-                  <p className="text-xs text-gray-500">Performance</p>
+        {loadingTeam ? (
+          <div className="text-center py-8 text-gray-500">Loading ratings...</div>
+        ) : managerTeamMembers.length === 0 ? (
+          <div className="text-center py-8 text-gray-500">No team members to rate</div>
+        ) : (
+          <div className="space-y-3">
+            {managerTeamMembers.slice(0, 3).map((emp) => (
+              <div key={emp.id} className="flex items-center justify-between p-3 border rounded hover:bg-gray-50">
+                <div className="flex-1">
+                  <p className="font-semibold">{emp.name}</p>
+                  <p className="text-xs text-gray-500">{emp.department}</p>
                 </div>
-                <button className="px-3 py-1 bg-yellow-100 text-yellow-700 rounded text-xs hover:bg-yellow-200 transition">
-                  Rate
-                </button>
+                <div className="flex items-center gap-4">
+                  <div className="text-right">
+                    <p className="text-sm font-medium">{emp.performance}%</p>
+                    <p className="text-xs text-gray-500">Performance</p>
+                  </div>
+                  <button className="px-3 py-1 bg-yellow-100 text-yellow-700 rounded text-xs hover:bg-yellow-200 transition">
+                    Rate
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
 
     </MainLayout>

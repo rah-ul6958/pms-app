@@ -13,8 +13,21 @@ router.post('/login', async (req, res) => {
     try {
         const { email, password } = req.body;
 
-        if (!email || !password) {
-            return res.status(400).json({ error: 'Email and password are required' });
+        // Validate input
+        if (!email || !email.trim()) {
+            console.warn('⚠️ Login attempt with missing email');
+            return res.status(400).json({ error: 'Email is required' });
+        }
+        if (!password) {
+            console.warn('⚠️ Login attempt with missing password');
+            return res.status(400).json({ error: 'Password is required' });
+        }
+
+        // Validate email format
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (!emailRegex.test(email)) {
+            console.warn('⚠️ Login attempt with invalid email format:', email);
+            return res.status(400).json({ error: 'Invalid email format' });
         }
 
         // Check if user exists
@@ -40,23 +53,29 @@ router.post('/login', async (req, res) => {
             database.createUser(user);
             console.log(`✅ New user created: ${email} (${role})`);
         } else {
+            // For demo users, skip password verification
             if (!DEMO_EMAILS.has(email)) {
                 // Verify password for non-demo users
                 const isPasswordValid = await bcryptjs.compare(password, user.password);
                 if (!isPasswordValid) {
+                    console.warn(`⚠️ Invalid password attempt for user: ${email}`);
                     return res.status(401).json({ error: 'Invalid credentials' });
                 }
+            } else {
+                console.log(`✅ Demo user ${email} logged in with any password`);
             }
         }
 
-        // Create JWT token
-        const permissions = getRolePermissions(user.role);
-
+        // Check JWT_SECRET
         if (!process.env.JWT_SECRET) {
-            console.error('❌ JWT_SECRET is not defined in environment variables');
-            return res.status(500).json({ error: 'Server configuration error' });
+            console.error('❌ FATAL: JWT_SECRET is not defined in environment variables');
+            return res.status(500).json({ error: 'Server configuration error - JWT_SECRET not set' });
         }
 
+        // Get permissions
+        const permissions = getRolePermissions(user.role);
+
+        // Create JWT token
         const token = jwt.sign(
             {
                 id: user.id,
@@ -76,13 +95,14 @@ router.post('/login', async (req, res) => {
                 userId: user.id,
                 action: 'LOGIN',
                 timestamp: new Date().toISOString(),
-                details: `User ${user.email} logged in`,
+                details: `User ${user.email} logged in successfully`,
             });
         } catch (auditError) {
-            console.warn('⚠️ Audit log creation failed:', auditError);
+            console.warn('⚠️ Audit log creation failed:', auditError.message);
+            // Don't fail login if audit log fails
         }
 
-        console.log(`🔐 User ${email} logged in successfully`);
+        console.log(`🔐 User ${email} authenticated successfully - Token issued`);
 
         res.json({
             success: true,
@@ -96,7 +116,10 @@ router.post('/login', async (req, res) => {
             },
         });
     } catch (error) {
-        console.error('❌ Login error:', error.message, error);
+        console.error('❌ Login error:', {
+            message: error.message,
+            stack: error.stack,
+        });
         res.status(500).json({ error: 'Login failed: ' + error.message });
     }
 });
@@ -106,12 +129,31 @@ router.post('/signup', async (req, res) => {
     try {
         const { email, password, name } = req.body;
 
-        if (!email || !password || !name) {
-            return res.status(400).json({ error: 'Email, password, and name are required' });
+        // Validate input
+        if (!email || !email.trim()) {
+            return res.status(400).json({ error: 'Email is required' });
+        }
+        if (!password) {
+            return res.status(400).json({ error: 'Password is required' });
+        }
+        if (!name || !name.trim()) {
+            return res.status(400).json({ error: 'Name is required' });
+        }
+
+        // Validate email format
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (!emailRegex.test(email)) {
+            return res.status(400).json({ error: 'Invalid email format' });
+        }
+
+        // Validate password length
+        if (password.length < 6) {
+            return res.status(400).json({ error: 'Password must be at least 6 characters' });
         }
 
         // Check if user already exists
         if (database.getUserByEmail(email)) {
+            console.warn(`⚠️ Signup attempt with existing email: ${email}`);
             return res.status(400).json({ error: 'User already exists' });
         }
 
@@ -132,17 +174,18 @@ router.post('/signup', async (req, res) => {
         };
 
         database.createUser(user);
-
         console.log(`✅ New user registered: ${email}`);
 
-        // Create token
+        // Get permissions
         const permissions = getRolePermissions(user.role);
 
+        // Check JWT_SECRET
         if (!process.env.JWT_SECRET) {
             console.error('❌ JWT_SECRET is not defined');
-            return res.status(500).json({ error: 'Server configuration error' });
+            return res.status(500).json({ error: 'Server configuration error - JWT_SECRET not set' });
         }
 
+        // Create token
         const token = jwt.sign(
             {
                 id: user.id,
@@ -167,31 +210,67 @@ router.post('/signup', async (req, res) => {
             },
         });
     } catch (error) {
-        console.error('❌ Signup error:', error.message, error);
+        console.error('❌ Signup error:', {
+            message: error.message,
+            stack: error.stack,
+        });
         res.status(500).json({ error: 'Signup failed: ' + error.message });
     }
 });
 
 // Verify token
 router.get('/verify', (req, res) => {
-    const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1];
+    try {
+        const authHeader = req.headers['authorization'];
 
-    if (!token) {
-        return res.status(401).json({ error: 'No token provided' });
-    }
-
-    if (!process.env.JWT_SECRET) {
-        console.error('❌ JWT_SECRET is not defined');
-        return res.status(500).json({ error: 'Server configuration error' });
-    }
-
-    jwt.verify(token, process.env.JWT_SECRET, (err, user) => {
-        if (err) {
-            return res.status(403).json({ error: 'Invalid token: ' + err.message });
+        if (!authHeader) {
+            console.warn('⚠️ Verify request without Authorization header');
+            return res.status(401).json({ error: 'No authorization header provided' });
         }
-        res.json({ valid: true, user });
-    });
+
+        const token = authHeader.split(' ')[1];
+
+        if (!token) {
+            console.warn('⚠️ Verify request with invalid Authorization header format');
+            return res.status(401).json({ error: 'No token provided' });
+        }
+
+        if (!process.env.JWT_SECRET) {
+            console.error('❌ JWT_SECRET is not defined');
+            return res.status(500).json({ error: 'Server configuration error - JWT_SECRET not set' });
+        }
+
+        jwt.verify(token, process.env.JWT_SECRET, (err, decoded) => {
+            if (err) {
+                console.warn('⚠️ Token verification failed:', err.message);
+                if (err.name === 'TokenExpiredError') {
+                    return res.status(401).json({ error: 'Token expired' });
+                }
+                if (err.name === 'JsonWebTokenError') {
+                    return res.status(403).json({ error: 'Invalid token' });
+                }
+                return res.status(403).json({ error: 'Invalid token: ' + err.message });
+            }
+
+            console.log(`✅ Token verified for user: ${decoded.email}`);
+            res.json({
+                valid: true,
+                user: {
+                    id: decoded.id,
+                    email: decoded.email,
+                    name: decoded.name,
+                    role: decoded.role,
+                    permissions: decoded.permissions,
+                },
+            });
+        });
+    } catch (error) {
+        console.error('❌ Verify error:', {
+            message: error.message,
+            stack: error.stack,
+        });
+        res.status(500).json({ error: 'Verification failed: ' + error.message });
+    }
 });
 
 // Logout (revoke token - optional, JWT stateless)

@@ -122,19 +122,41 @@ export const AuthProvider = ({ children }) => {
         setLoading(true);
         setError(null);
         try {
+            // Validate input
+            if (!email || !email.trim()) {
+                throw new Error("Email is required");
+            }
+            if (!password) {
+                throw new Error("Password is required");
+            }
+
             console.log('🔐 Attempting login with:', email);
             const response = await authAPI.login(email, password);
             console.log('✅ Login response received');
 
+            // Validate response structure
+            if (!response.data || !response.data.token || !response.data.user) {
+                console.error("Invalid response structure:", response.data);
+                throw new Error("Invalid server response - missing token or user data");
+            }
+
             const { token, user: userData } = response.data;
 
+            // Validate token
+            if (!token || typeof token !== 'string') {
+                throw new Error("Invalid token received from server");
+            }
+
+            // Store token and expiry
             localStorage.setItem("authToken", token);
             localStorage.setItem("tokenExpiry", (Date.now() + 24 * 60 * 60 * 1000).toString());
 
+            // Update state
             setUser(userData);
             setIsSessionValid(true);
             setUserStatus('online');
             setActiveSessions(1);
+            setError(null);
 
             // Store session data
             sessionStorage.setItem("pms_session", JSON.stringify({
@@ -144,14 +166,35 @@ export const AuthProvider = ({ children }) => {
                 loginTime: new Date().toISOString(),
             }));
 
-            await websocketService.connect(userData.id, token).catch(() => {});
+            try {
+                await websocketService.connect(userData.id, token);
+            } catch (wsErr) {
+                console.warn("⚠️ WebSocket connection failed (non-critical):", wsErr.message);
+            }
 
             console.log(`✅ User ${userData.email} logged in successfully`);
             return userData;
         } catch (err) {
-            const errorMessage = err.response?.data?.error || err.message || "Login failed";
+            let errorMessage = "Login failed";
+
+            if (err.response?.status === 401) {
+                errorMessage = "Invalid email or password";
+            } else if (err.response?.status === 400) {
+                errorMessage = err.response.data?.error || "Invalid input provided";
+            } else if (err.response?.status === 500) {
+                errorMessage = "Server error - please try again later";
+            } else if (err.message) {
+                errorMessage = err.message;
+            } else if (err.response?.data?.error) {
+                errorMessage = err.response.data.error;
+            }
+
             setError(errorMessage);
-            console.error("❌ Login error:", err.response?.data || err.message);
+            console.error("❌ Login error:", {
+                status: err.response?.status,
+                message: err.message,
+                data: err.response?.data,
+            });
             throw err;
         } finally {
             setLoading(false);
@@ -162,7 +205,24 @@ export const AuthProvider = ({ children }) => {
         setLoading(true);
         setError(null);
         try {
+            // Validate input
+            if (!email || !email.trim()) {
+                throw new Error("Email is required");
+            }
+            if (!password || password.length < 6) {
+                throw new Error("Password must be at least 6 characters");
+            }
+            if (!name || !name.trim()) {
+                throw new Error("Name is required");
+            }
+
             const response = await authAPI.signup(email, password, name);
+
+            // Validate response structure
+            if (!response.data || !response.data.token || !response.data.user) {
+                throw new Error("Invalid server response - missing token or user data");
+            }
+
             const { token, user: userData } = response.data;
 
             localStorage.setItem("authToken", token);
@@ -171,6 +231,7 @@ export const AuthProvider = ({ children }) => {
             setUser(userData);
             setIsSessionValid(true);
             setUserStatus('online');
+            setError(null);
 
             // Store session data
             sessionStorage.setItem("pms_session", JSON.stringify({
@@ -180,14 +241,33 @@ export const AuthProvider = ({ children }) => {
                 loginTime: new Date().toISOString(),
             }));
 
-            await websocketService.connect(userData.id, token).catch(() => {});
+            try {
+                await websocketService.connect(userData.id, token);
+            } catch (wsErr) {
+                console.warn("⚠️ WebSocket connection failed (non-critical):", wsErr.message);
+            }
 
             console.log(`✅ User ${userData.email} signed up successfully`);
             return userData;
         } catch (err) {
-            const errorMessage = err.response?.data?.error || "Signup failed";
+            let errorMessage = "Signup failed";
+
+            if (err.response?.status === 400) {
+                errorMessage = err.response.data?.error || "Invalid input or user already exists";
+            } else if (err.response?.status === 500) {
+                errorMessage = "Server error - please try again later";
+            } else if (err.message) {
+                errorMessage = err.message;
+            } else if (err.response?.data?.error) {
+                errorMessage = err.response.data.error;
+            }
+
             setError(errorMessage);
-            console.error("Signup error:", errorMessage);
+            console.error("Signup error:", {
+                status: err.response?.status,
+                message: err.message,
+                data: err.response?.data,
+            });
             throw err;
         } finally {
             setLoading(false);

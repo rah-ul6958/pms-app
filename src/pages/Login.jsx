@@ -1,14 +1,35 @@
 import { useNavigate } from "react-router-dom";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 
 const Login = () => {
     const navigate = useNavigate();
-    const { login } = useAuth();
+    const { login, error: authError } = useAuth();
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
+    const [serverConnected, setServerConnected] = useState(null);
+
+    // Check server connectivity on mount
+    useEffect(() => {
+        const checkServer = async () => {
+            try {
+                const response = await fetch('http://localhost:5002/api/auth/verify', {
+                    method: 'GET',
+                    headers: { 'Authorization': 'Bearer test' }
+                });
+                // Even if it returns 401, the server is running
+                setServerConnected(true);
+                console.log("✅ Backend server is reachable");
+            } catch (err) {
+                setServerConnected(false);
+                console.error("❌ Backend server is not reachable at http://localhost:5002");
+                console.error("Make sure to run: npm run backend (in backend folder)");
+            }
+        };
+        checkServer();
+    }, []);
 
     const handleLogin = async (e) => {
         e.preventDefault();
@@ -16,16 +37,39 @@ const Login = () => {
         setLoading(true);
 
         try {
-            if (!email || !password) {
-                setError("Please fill in all fields");
+            // Client-side validation
+            if (!email || !email.trim()) {
+                setError("Email is required");
                 setLoading(false);
                 return;
             }
 
-            // Authenticate user with real backend
+            if (!password) {
+                setError("Password is required");
+                setLoading(false);
+                return;
+            }
+
+            // Check if email format is valid
+            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+            if (!emailRegex.test(email)) {
+                setError("Please enter a valid email address");
+                setLoading(false);
+                return;
+            }
+
+            if (!serverConnected) {
+                setError("Unable to connect to backend server. Please ensure the backend is running on port 5002.");
+                setLoading(false);
+                return;
+            }
+
+            console.log('🔐 Starting login process...');
+
+            // Authenticate user with backend
             const user = await login(email, password);
 
-            // Navigate based on user role from backend
+            // Navigate based on user role
             const roleRoutes = {
                 employee: "/employee",
                 manager: "/manager",
@@ -33,10 +77,25 @@ const Login = () => {
             };
 
             const route = roleRoutes[user.role] || "/employee";
+            console.log(`✅ Login successful! Redirecting to ${route}`);
             navigate(route);
         } catch (err) {
-            setError(err.response?.data?.error || "Login failed. Please try again.");
-            console.error(err);
+            let displayError = error || authError || "Login failed. Please try again.";
+
+            if (err.response?.status === 401) {
+                displayError = "Invalid email or password. Please check your credentials.";
+            } else if (err.response?.status === 400) {
+                displayError = err.response.data?.error || "Invalid email or password format.";
+            } else if (err.response?.status === 500) {
+                displayError = "Server error. Please try again later.";
+            } else if (err.code === 'ERR_NETWORK') {
+                displayError = "Network error. Make sure the backend server is running (npm run backend).";
+            } else if (err.message) {
+                displayError = err.message;
+            }
+
+            setError(displayError);
+            console.error("❌ Login failed:", displayError);
         } finally {
             setLoading(false);
         }
@@ -54,10 +113,17 @@ const Login = () => {
                     Performance Management System
                 </p>
 
+                {/* Server Status Warning */}
+                {serverConnected === false && (
+                    <div className="mb-4 p-3 bg-yellow-100 border border-yellow-400 text-yellow-700 rounded text-sm">
+                        ⚠️ Backend server not responding. Make sure to run <code className="font-mono">npm run backend</code> in the backend folder.
+                    </div>
+                )}
+
                 {/* Error Message */}
-                {error && (
-                    <div className="mb-4 p-3 bg-red-100 border border-red-400 text-red-700 rounded">
-                        {error}
+                {(error || authError) && (
+                    <div className="mb-4 p-3 bg-red-100 border border-red-400 text-red-700 rounded text-sm">
+                        {error || authError}
                     </div>
                 )}
 
@@ -71,10 +137,14 @@ const Login = () => {
                         <input
                             type="email"
                             value={email}
-                            onChange={(e) => setEmail(e.target.value)}
+                            onChange={(e) => {
+                                setEmail(e.target.value);
+                                setError(""); // Clear error on input change
+                            }}
                             placeholder="Enter your email"
                             className="w-full rounded-2xl border border-border px-4 py-3 text-copy shadow-sm outline-none transition focus:border-primary focus:ring-4 focus:ring-primary-soft"
                             disabled={loading}
+                            autoComplete="email"
                         />
                     </div>
 
@@ -86,17 +156,21 @@ const Login = () => {
                         <input
                             type="password"
                             value={password}
-                            onChange={(e) => setPassword(e.target.value)}
+                            onChange={(e) => {
+                                setPassword(e.target.value);
+                                setError(""); // Clear error on input change
+                            }}
                             placeholder="Enter your password"
                             className="w-full rounded-2xl border border-border px-4 py-3 text-copy shadow-sm outline-none transition focus:border-primary focus:ring-4 focus:ring-primary-soft"
                             disabled={loading}
+                            autoComplete="current-password"
                         />
                     </div>
 
                     {/* Submit Button */}
                     <button
                         type="submit"
-                        disabled={loading}
+                        disabled={loading || serverConnected === false}
                         className="primary-button w-full rounded-2xl py-3 font-semibold shadow-lg transition disabled:bg-gray-400 disabled:cursor-not-allowed"
                     >
                         {loading ? "Logging in..." : "Login"}

@@ -14,20 +14,24 @@ export const ConnectionStatusAlert = () => {
             return {
                 tone: 'bg-red-500',
                 message: 'No internet connection',
+                show: true,
             };
         }
 
-        if (!isConnected) {
+        // Only show connection message after 2+ attempts (minor reconnections are normal)
+        if (!isConnected && attemptCount >= 2) {
             return {
                 tone: 'bg-yellow-500',
-                message: `Connecting to server... (Attempt ${Math.max(attemptCount, 1)})`,
+                message: `Reconnecting to server... (Attempt ${attemptCount})`,
+                show: true,
             };
         }
 
-        if (connectionError) {
+        if (connectionError && attemptCount >= 2) {
             return {
                 tone: 'bg-yellow-500',
                 message: connectionError,
+                show: true,
             };
         }
 
@@ -40,7 +44,8 @@ export const ConnectionStatusAlert = () => {
         }
     }, [status]);
 
-    if (!status || dismissed) return null;
+    // Don't show anything if connection is good
+    if (!status || dismissed || isConnected) return null;
 
     return (
         <div className={`fixed bottom-4 right-4 ${status.tone} text-white p-4 rounded-lg shadow-lg flex items-center gap-3 z-50`}>
