@@ -48,7 +48,7 @@ api.interceptors.response.use(
             localStorage.removeItem('authToken');
             localStorage.removeItem('tokenExpiry');
             sessionStorage.removeItem('pms_session');
-            
+
             // Only redirect if we're not on the login page
             if (!window.location.pathname.includes('/login')) {
                 window.location.href = '/';

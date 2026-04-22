@@ -19,7 +19,7 @@ const AdminDashboard = () => {
   // Derive employees from goals (dynamic from actual data)
   const derivedEmployees = useMemo(() => {
     const employeeMap = new Map();
-    
+
     goals.forEach((goal) => {
       const employeeEmail = goal.assignedTo || goal.assignee;
       if (employeeEmail && !employeeMap.has(employeeEmail)) {

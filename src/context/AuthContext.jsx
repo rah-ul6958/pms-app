@@ -46,7 +46,7 @@ export const AuthProvider = ({ children }) => {
                     setIsSessionValid(true);
                     setUserStatus('online');
 
-                    await websocketService.connect(userData.id, token).catch(() => {});
+                    await websocketService.connect(userData.id, token).catch(() => { });
 
                     // Store session data
                     sessionStorage.setItem("pms_session", JSON.stringify({

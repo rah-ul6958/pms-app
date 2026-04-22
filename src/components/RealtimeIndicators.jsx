@@ -90,12 +90,12 @@ export const RealtimeNotifications = ({ notifications = [] }) => {
                 <div
                     key={idx}
                     className={`p-4 rounded-lg shadow-lg text-white max-w-sm animate-slide-in ${notification.type === 'success'
-                            ? 'bg-green-500'
-                            : notification.type === 'error'
-                                ? 'bg-red-500'
-                                : notification.type === 'warning'
-                                    ? 'bg-yellow-500'
-                                    : 'bg-blue-500'
+                        ? 'bg-green-500'
+                        : notification.type === 'error'
+                            ? 'bg-red-500'
+                            : notification.type === 'warning'
+                                ? 'bg-yellow-500'
+                                : 'bg-blue-500'
                         }`}
                 >
                     <p className="font-medium">{notification.title}</p>
